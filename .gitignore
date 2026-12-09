@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+
+# Vercel
+.vercel/
+
+# Environment files (Supabase keys etc.)
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editor files
+.vscode/
+.idea/
+
+# Backups and zips
+*.zip
