@@ -67,15 +67,41 @@
   }
   const pushSupported = () => !!(root.PushManager && root.Notification && 'serviceWorker' in navigator && cfg.VAPID_PUBLIC_KEY && cfg.VAPID_PUBLIC_KEY.indexOf('YOUR-') === -1);
 
+  // An error that says which step failed, so the problem is easy to find.
+  const stepErr = (step, cause) => {
+    const detail = cause && (cause.message || cause.name || cause.details || cause.code) || String(cause || '');
+    const e = new Error(step + ': ' + detail); e.step = step; return e;
+  };
+  const sameBytes = (buf, bytes) => {
+    const a = new Uint8Array(buf);
+    return a.length === bytes.length && a.every((v, i) => v === bytes[i]);
+  };
+
   async function subscribePush(reg) {
-    if (!pushSupported()) throw new Error('Push is not supported here');
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(cfg.VAPID_PUBLIC_KEY) });
-    const j = sub.toJSON();
-    fail(await client.from('push_subscriptions').upsert({
-      user_id: await uid(), endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
-      user_agent: (navigator.userAgent || '').slice(0, 200)
-    }, { onConflict: 'endpoint' }));
+    if (!pushSupported()) throw stepErr('setup', 'VAPID_PUBLIC_KEY is missing in config.js');
+    let key;
+    try {
+      key = b64ToBytes(String(cfg.VAPID_PUBLIC_KEY).trim());
+      if (key.length !== 65 || key[0] !== 4) throw new Error('the key is ' + key.length + ' bytes long, it should be 65');
+    } catch (e) { throw stepErr('the VAPID public key in config.js is not valid', e); }
+
+    let sub;
+    try {
+      sub = await reg.pushManager.getSubscription();
+      // A subscription made with a different key would block the new one.
+      if (sub && sub.options && sub.options.applicationServerKey && !sameBytes(sub.options.applicationServerKey, key)) {
+        await sub.unsubscribe(); sub = null;
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch (e) { throw stepErr('registering this phone with the push service', e); }
+
+    try {
+      const j = sub.toJSON();
+      fail(await client.from('push_subscriptions').upsert({
+        user_id: await uid(), endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth,
+        user_agent: (navigator.userAgent || '').slice(0, 200)
+      }, { onConflict: 'endpoint' }));
+    } catch (e) { throw stepErr('saving to Supabase', e); }
     return true;
   }
   async function unsubscribePush(reg) {

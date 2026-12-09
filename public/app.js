@@ -126,12 +126,12 @@
     const ok = Cloud.enabled && st.cloud.user && Cloud.pushSupported() && 'Notification' in window && Notification.permission === 'granted';
     if (!ok) { st.pushOn = false; await H.kvSet('pushOn', false); return; }
     try {
-      await Cloud.subscribePush(st.reg || await navigator.serviceWorker.ready);
+      await Cloud.subscribePush(await navigator.serviceWorker.ready);   // waits until the service worker is active
       st.pushOn = true; await H.kvSet('pushOn', true);
     } catch (e) {
       console.warn('push setup failed', e);
       st.pushOn = false; await H.kvSet('pushOn', false);
-      if (verbose) alert('Could not set up background reminders. Please check your internet connection and try again.');
+      if (verbose) alert('Could not set up background reminders.\n\nWhat went wrong: ' + ((e && e.message) || e) + '\n\nPlease tell the person who set up the app.');
     }
     if (st.view === 'settings') render();
   }
