@@ -7,7 +7,7 @@
   const uid = () => crypto.randomUUID ? crypto.randomUUID()
     : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
   const LEADS = [[0, 'On the day'], [1, '1 day before'], [3, '3 days before'], [7, '1 week before']];
-  const st = { events: [], s: null, view: 'upcoming', cal: null, q: '', reg: null, installEvt: null,
+  const st = { events: [], s: null, view: 'upcoming', cal: null, q: '', reg: null,
     cloud: { user: null, offline: false }, pushOn: false, lastPull: 0, started: false };
   const dlg = $('#dlg');
   const icon = ev => (H.TYPES[ev.type] || H.TYPES.other).icon;
@@ -21,7 +21,6 @@
       try { st.reg = await navigator.serviceWorker.register('sw.js'); } catch (e) { console.warn('SW failed', e); }
     }
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
-    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); st.installEvt = e; if (st.view === 'settings') render(); });
     if (Cloud.enabled && !(await startCloud())) return;   // login screen is showing
     start();
   }
@@ -243,7 +242,6 @@
     else if (perm === 'denied') status = '<div class="status warn">Notifications are blocked. Allow them for this site in your browser settings.</div>';
     else if (perm === 'unsupported') status = '<div class="status warn">This browser can’t show notifications' + (ios && !standalone ? '. On iPhone, tap Share, then Add to Home Screen, and open the app from there.' : '.') + '</div>';
     else status = '<div class="status warn">Notifications are off.</div>';
-    const t = H.todayJD(), h = H.toH(t, s.offset);
     return `${status}
     <div class="panel"><h3>Notifications</h3>
       <p>Choose when to be reminded.</p>
@@ -254,16 +252,6 @@
         ${perm === 'granted' && cloudOn && !st.pushOn ? '<button class="primary" data-act="notif">Turn on background reminders</button>' : ''}
         ${perm === 'granted' ? '<button class="btn" data-act="testnotif">Send a test</button>' : ''}
       </div></div>
-    <div class="panel"><h3>Reliable reminders in your phone calendar</h3>
-      <p>Download all reminders for the next 10 years as a calendar file. Open it to add them to your phone’s calendar, which will alert you even when this app is closed. Do this again after you add people.</p>
-      <button class="btn" data-act="ics">Export calendar file (.ics)</button></div>
-    <div class="panel"><h3>Date adjustment</h3>
-      <p>Today shows as <b>${H.hStr(h.d, h.m, h.y)}</b>. If your Bohra calendar shows a different date, adjust it here.</p>
-      <select id="setOff">${[[-1, 'My calendar is 1 day behind'], [0, 'Matches my calendar'], [1, 'My calendar is 1 day ahead']].map(([v, l]) => `<option value="${v}" ${s.offset === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-    <div class="panel"><h3>Backup</h3>
-      <p>${cloudOn ? 'Your reminders are saved online. You can also keep a backup file.' : 'Your reminders are stored only on this device. Save a backup file in case you clear browser data or change phones.'}</p>
-      <div class="row"><button class="btn" data-act="backup">Save backup</button><button class="btn" data-act="restore">Restore backup</button>
-      ${st.installEvt ? '<button class="btn" data-act="install">Install app</button>' : ''}</div></div>
     ${cloudOn ? `<div class="panel"><h3>Account</h3><p>Signed in as <b>${esc(st.cloud.user.email || '')}</b>. Your reminders are saved online, so they are the same on every phone you sign in on.</p><button class="btn" data-act="signout">Sign out</button></div>` : ''}`;
   }
 
@@ -325,15 +313,6 @@
   }
 
   /* ---------- actions ---------- */
-  async function saveFile(name, mime, text) {
-    const file = new File([text], name, { type: mime });
-    if (/Android|iPhone|iPad/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
-    }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  }
   async function enableNotifications() {
     if (!('Notification' in window)) return render();
     const p = await Notification.requestPermission();
@@ -366,17 +345,13 @@
       const reg = st.reg || await navigator.serviceWorker.ready;
       reg.showNotification('🔔 Reminders are working', { body: 'You will see alerts like this for birthdays and anniversaries.', icon: 'icons/icon-192.png', tag: 'test' });
     },
-    ics: () => saveFile('hijri-reminders.ics', 'text/calendar', H.buildICS(st.events, st.s, 10)),
-    backup: () => saveFile('hijri-reminders-backup.json', 'application/json', JSON.stringify({ app: 'hijri-reminders', v: 1, settings: st.s, events: st.events }, null, 2)),
-    restore: () => $('#restoreFile').click(),
     signout: async () => {
       if (!confirm('Sign out on this phone?')) return;
       try { await Cloud.signOut(st.reg || await navigator.serviceWorker.ready); } catch (e) { console.warn(e); }
       await H.dbClear(); await H.kvDel('cloudUser'); await H.kvDel('cloudEmail'); await H.kvSet('pushOn', false);
       st.events = []; st.cloud.user = null; st.pushOn = false; st.view = 'upcoming';
       showLogin();
-    },
-    install: async () => { if (st.installEvt) { st.installEvt.prompt(); st.installEvt = null; render(); } }
+    }
   };
 
   function bind() {
@@ -389,7 +364,6 @@
     $('#view').addEventListener('change', async e => {
       if (e.target.id === 'setTime' && e.target.value) { st.s.time = e.target.value; await saveSettingsAndRefresh(); }
       if (e.target.name === 'lead') { st.s.leads = [...document.querySelectorAll('input[name=lead]:checked')].map(i => +i.value).sort((a, b) => a - b); await saveSettingsAndRefresh(); }
-      if (e.target.id === 'setOff') { st.s.offset = +e.target.value; const h = H.toH(H.todayJD(), st.s.offset); st.cal = { y: h.y, m: h.m }; await saveSettingsAndRefresh(true); }
     });
     // clicks inside the dialog sheet (day list)
     dlg.addEventListener('click', e => {
@@ -398,19 +372,6 @@
       const f = e.target.dataset.f;
       if (f === 'cancel' && !$('#f')) dlg.close();
       if (f === 'add') { const d = +e.target.dataset.d; dlg.close(); openForm({ d, m: st.cal.m }); }
-    });
-    $('#restoreFile').addEventListener('change', async e => {
-      const file = e.target.files[0]; if (!file) return;
-      try {
-        const data = JSON.parse(await file.text());
-        if (data.app !== 'hijri-reminders' || !Array.isArray(data.events)) throw new Error('bad file');
-        const valid = data.events.filter(ev => ev.id && ev.name && ev.d && ev.m);
-        if (Cloud.enabled && st.cloud.user) await Cloud.upsertEvents(valid);
-        for (const ev of valid) await H.dbPut(ev);
-        if (data.settings) { st.s = Object.assign(st.s, data.settings); await saveSettingsAndRefresh(); }
-        st.events = await H.dbAll(); render(); alert('Restored ' + data.events.length + ' reminders.');
-      } catch (err) { alert('That file isn’t a Hijri Reminders backup.'); }
-      e.target.value = '';
     });
   }
 

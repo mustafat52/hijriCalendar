@@ -1,6 +1,6 @@
 importScripts('shared.js');
 
-const CACHE = 'hijri-v5';
+const CACHE = 'hijri-v6';
 const ASSETS = ['./', 'index.html', 'styles.css', 'app.js', 'shared.js', 'cloud.js', 'config.js',
   'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
